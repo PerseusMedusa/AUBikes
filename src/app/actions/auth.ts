@@ -1,49 +1,52 @@
 "use server";
 
-import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import bcrypt from "bcryptjs";
+import { AuthError } from "next-auth";
+import { prisma } from "@/lib/db";
+import { signIn, signOut } from "@/lib/auth";
 
 export type AuthState = { error?: string } | undefined;
 
 export async function signup(_prevState: AuthState, formData: FormData) {
   const fullName = String(formData.get("fullName") ?? "");
-  const email = String(formData.get("email") ?? "");
+  const email = String(formData.get("email") ?? "")
+    .trim()
+    .toLowerCase();
   const password = String(formData.get("password") ?? "");
 
   if (!email || !password) {
     return { error: "Email and password are required." };
   }
 
-  const supabase = await createClient();
-  const { error } = await supabase.auth.signUp({
-    email,
-    password,
-    options: { data: { full_name: fullName } },
-  });
-
-  if (error) {
-    return { error: error.message };
+  const existing = await prisma.user.findUnique({ where: { email } });
+  if (existing) {
+    return { error: "An account with that email already exists." };
   }
 
-  redirect("/bikes");
+  const hashedPassword = await bcrypt.hash(password, 10);
+  await prisma.user.create({
+    data: { email, hashedPassword, fullName: fullName || null },
+  });
+
+  await signIn("credentials", { email, password, redirectTo: "/bikes" });
 }
 
 export async function login(_prevState: AuthState, formData: FormData) {
-  const email = String(formData.get("email") ?? "");
+  const email = String(formData.get("email") ?? "")
+    .trim()
+    .toLowerCase();
   const password = String(formData.get("password") ?? "");
 
-  const supabase = await createClient();
-  const { error } = await supabase.auth.signInWithPassword({ email, password });
-
-  if (error) {
-    return { error: error.message };
+  try {
+    await signIn("credentials", { email, password, redirectTo: "/bikes" });
+  } catch (error) {
+    if (error instanceof AuthError) {
+      return { error: "Invalid email or password." };
+    }
+    throw error;
   }
-
-  redirect("/bikes");
 }
 
 export async function logout() {
-  const supabase = await createClient();
-  await supabase.auth.signOut();
-  redirect("/");
+  await signOut({ redirectTo: "/" });
 }

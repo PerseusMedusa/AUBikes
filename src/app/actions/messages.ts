@@ -1,7 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
+import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/db";
 
 export type MessageFormState = { error?: string } | undefined;
 
@@ -10,12 +11,8 @@ export async function sendMessage(
   _prevState: MessageFormState,
   formData: FormData,
 ) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
+  const session = await auth();
+  if (!session?.user) {
     return { error: "You must be logged in to send a message." };
   }
 
@@ -24,15 +21,22 @@ export async function sendMessage(
     return { error: "Message can't be empty." };
   }
 
-  const { error } = await supabase.from("messages").insert({
-    booking_id: bookingId,
-    sender_id: user.id,
-    body,
+  const booking = await prisma.booking.findUnique({
+    where: { id: bookingId },
+    include: { bike: true },
   });
 
-  if (error) {
-    return { error: error.message };
+  if (!booking) {
+    return { error: "Booking not found." };
   }
+
+  if (booking.renterId !== session.user.id && booking.bike.ownerId !== session.user.id) {
+    return { error: "You're not part of this booking." };
+  }
+
+  await prisma.message.create({
+    data: { bookingId, senderId: session.user.id, body },
+  });
 
   revalidatePath(`/bookings/${bookingId}`);
 }

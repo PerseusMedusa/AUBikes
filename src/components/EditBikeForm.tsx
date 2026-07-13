@@ -5,7 +5,7 @@ import { updateBike } from "@/app/actions/bikes";
 import { Input, Textarea, FieldError } from "@/components/ui/Field";
 import Button from "@/components/ui/Button";
 import Card from "@/components/ui/Card";
-import type { Bike } from "@/lib/supabase/types";
+import type { Bike } from "@prisma/client";
 
 export default function EditBikeForm({ bike }: { bike: Bike }) {
   const updateBikeWithId = updateBike.bind(null, bike.id);
@@ -37,7 +37,7 @@ export default function EditBikeForm({ bike }: { bike: Bike }) {
           min="1"
           step="0.5"
           required
-          defaultValue={(bike.price_per_day_cents / 100).toString()}
+          defaultValue={(bike.pricePerDayCents / 100).toString()}
         />
         <Input id="photo" name="photo" label="Replace photo (optional)" type="file" accept="image/*" />
         {state?.error && <FieldError>{state.error}</FieldError>}

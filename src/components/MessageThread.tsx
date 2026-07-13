@@ -4,7 +4,7 @@ import { useActionState } from "react";
 import { sendMessage } from "@/app/actions/messages";
 import { Textarea, FieldError } from "@/components/ui/Field";
 import Button from "@/components/ui/Button";
-import type { Message } from "@/lib/supabase/types";
+import type { Message } from "@prisma/client";
 
 export default function MessageThread({
   bookingId,
@@ -27,7 +27,7 @@ export default function MessageThread({
           </p>
         ) : (
           messages.map((message) => {
-            const isMine = message.sender_id === currentUserId;
+            const isMine = message.senderId === currentUserId;
             return (
               <div
                 key={message.id}

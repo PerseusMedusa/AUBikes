@@ -1,12 +1,10 @@
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
+import { auth } from "@/lib/auth";
 import { logout } from "@/app/actions/auth";
 
 export default async function Nav() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const session = await auth();
+  const user = session?.user;
 
   const linkClasses = "text-sm font-medium text-gray-600 hover:text-gray-900 transition-colors";
 

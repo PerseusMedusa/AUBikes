@@ -1,7 +1,7 @@
 import { notFound, redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/db";
 import EditBikeForm from "@/components/EditBikeForm";
-import type { Bike } from "@/lib/supabase/types";
 
 export default async function EditBikePage({
   params,
@@ -9,27 +9,19 @@ export default async function EditBikePage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const supabase = await createClient();
+  const session = await auth();
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
+  if (!session?.user) {
     redirect("/login");
   }
 
-  const { data: bike } = await supabase
-    .from("bikes")
-    .select("*")
-    .eq("id", id)
-    .single<Bike>();
+  const bike = await prisma.bike.findUnique({ where: { id } });
 
   if (!bike) {
     notFound();
   }
 
-  if (bike.owner_id !== user.id) {
+  if (bike.ownerId !== session.user.id) {
     redirect("/dashboard");
   }
 

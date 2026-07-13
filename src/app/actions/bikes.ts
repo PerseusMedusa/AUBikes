@@ -1,24 +1,12 @@
 "use server";
 
-import { randomUUID } from "crypto";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+import { uploadToR2 } from "@/lib/r2";
 
 export type BikeFormState = { error?: string } | undefined;
-
-async function uploadBikePhoto(supabase: SupabaseClient, userId: string, photo: File) {
-  const ext = photo.name.split(".").pop();
-  const path = `${userId}/${randomUUID()}.${ext}`;
-  const { error } = await supabase.storage.from("bike-photos").upload(path, photo);
-
-  if (error) {
-    return { error: `Photo upload failed: ${error.message}` };
-  }
-
-  return { url: supabase.storage.from("bike-photos").getPublicUrl(path).data.publicUrl };
-}
 
 function parseBikeFields(formData: FormData) {
   return {
@@ -31,12 +19,8 @@ function parseBikeFields(formData: FormData) {
 }
 
 export async function createBike(_prevState: BikeFormState, formData: FormData) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
+  const session = await auth();
+  if (!session?.user) {
     return { error: "You must be logged in to list a bike." };
   }
 
@@ -49,23 +33,23 @@ export async function createBike(_prevState: BikeFormState, formData: FormData) 
   let photoUrl: string | null = null;
 
   if (photo && photo.size > 0) {
-    const result = await uploadBikePhoto(supabase, user.id, photo);
-    if ("error" in result) return { error: result.error };
-    photoUrl = result.url;
+    try {
+      photoUrl = await uploadToR2(photo, session.user.id);
+    } catch (err) {
+      return { error: `Photo upload failed: ${(err as Error).message}` };
+    }
   }
 
-  const { error } = await supabase.from("bikes").insert({
-    owner_id: user.id,
-    title,
-    description: description || null,
-    location,
-    price_per_day_cents: Math.round(pricePerDay * 100),
-    photo_url: photoUrl,
+  await prisma.bike.create({
+    data: {
+      ownerId: session.user.id,
+      title,
+      description: description || null,
+      location,
+      pricePerDayCents: Math.round(pricePerDay * 100),
+      photoUrl,
+    },
   });
-
-  if (error) {
-    return { error: error.message };
-  }
 
   revalidatePath("/bikes");
   redirect("/dashboard");
@@ -76,22 +60,13 @@ export async function updateBike(
   _prevState: BikeFormState,
   formData: FormData,
 ) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
+  const session = await auth();
+  if (!session?.user) {
     return { error: "You must be logged in." };
   }
 
-  const { data: bike } = await supabase
-    .from("bikes")
-    .select("owner_id, photo_url")
-    .eq("id", bikeId)
-    .single();
-
-  if (!bike || bike.owner_id !== user.id) {
+  const bike = await prisma.bike.findUnique({ where: { id: bikeId } });
+  if (!bike || bike.ownerId !== session.user.id) {
     return { error: "You can only edit your own listings." };
   }
 
@@ -101,28 +76,26 @@ export async function updateBike(
     return { error: "Please fill in a title, location, and a valid daily price." };
   }
 
-  let photoUrl = bike.photo_url as string | null;
+  let photoUrl = bike.photoUrl;
 
   if (photo && photo.size > 0) {
-    const result = await uploadBikePhoto(supabase, user.id, photo);
-    if ("error" in result) return { error: result.error };
-    photoUrl = result.url;
+    try {
+      photoUrl = await uploadToR2(photo, session.user.id);
+    } catch (err) {
+      return { error: `Photo upload failed: ${(err as Error).message}` };
+    }
   }
 
-  const { error } = await supabase
-    .from("bikes")
-    .update({
+  await prisma.bike.update({
+    where: { id: bikeId },
+    data: {
       title,
       description: description || null,
       location,
-      price_per_day_cents: Math.round(pricePerDay * 100),
-      photo_url: photoUrl,
-    })
-    .eq("id", bikeId);
-
-  if (error) {
-    return { error: error.message };
-  }
+      pricePerDayCents: Math.round(pricePerDay * 100),
+      photoUrl,
+    },
+  });
 
   revalidatePath("/bikes");
   revalidatePath(`/bikes/${bikeId}`);
@@ -130,33 +103,17 @@ export async function updateBike(
 }
 
 export async function setBikeActive(bikeId: string, isActive: boolean) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
+  const session = await auth();
+  if (!session?.user) {
     throw new Error("Unauthorized");
   }
 
-  const { data: bike } = await supabase
-    .from("bikes")
-    .select("owner_id")
-    .eq("id", bikeId)
-    .single();
-
-  if (!bike || bike.owner_id !== user.id) {
+  const bike = await prisma.bike.findUnique({ where: { id: bikeId } });
+  if (!bike || bike.ownerId !== session.user.id) {
     throw new Error("You can only manage your own listings.");
   }
 
-  const { error } = await supabase
-    .from("bikes")
-    .update({ is_active: isActive })
-    .eq("id", bikeId);
-
-  if (error) {
-    throw new Error(error.message);
-  }
+  await prisma.bike.update({ where: { id: bikeId }, data: { isActive } });
 
   revalidatePath("/bikes");
   revalidatePath("/dashboard");

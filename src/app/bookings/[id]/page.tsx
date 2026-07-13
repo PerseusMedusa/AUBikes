@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { BookingStatus } from "@prisma/client";
+import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/db";
 import { formatCents, statusTone } from "@/lib/format";
 import { OwnerBookingActions, PayButton, CancelBookingButton } from "@/components/BookingActions";
 import MessageThread from "@/components/MessageThread";
 import DamageReportSection from "@/components/DamageReportSection";
 import Card, { Badge } from "@/components/ui/Card";
-import type { Bike, Booking, Message, DamageReport } from "@/lib/supabase/types";
 
 export default async function BookingDetailPage({
   params,
@@ -14,47 +15,32 @@ export default async function BookingDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const supabase = await createClient();
+  const session = await auth();
 
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
+  if (!session?.user) {
     redirect("/login");
   }
 
-  const { data: booking } = await supabase
-    .from("bookings")
-    .select("*, bikes(*)")
-    .eq("id", id)
-    .single<Booking & { bikes: Bike }>();
+  const booking = await prisma.booking.findUnique({
+    where: { id },
+    include: { bike: true },
+  });
 
   if (!booking) {
     notFound();
   }
 
-  const bike = booking.bikes;
-  const isRenter = booking.renter_id === user.id;
-  const isOwner = bike.owner_id === user.id;
+  const bike = booking.bike;
+  const isRenter = booking.renterId === session.user.id;
+  const isOwner = bike.ownerId === session.user.id;
 
   if (!isRenter && !isOwner) {
     notFound();
   }
 
-  const [{ data: messages }, { data: damageReports }] = await Promise.all([
-    supabase
-      .from("messages")
-      .select("*")
-      .eq("booking_id", id)
-      .order("created_at", { ascending: true })
-      .returns<Message[]>(),
-    supabase
-      .from("damage_reports")
-      .select("*")
-      .eq("booking_id", id)
-      .order("created_at", { ascending: false })
-      .returns<DamageReport[]>(),
+  const [messages, damageReports] = await Promise.all([
+    prisma.message.findMany({ where: { bookingId: id }, orderBy: { createdAt: "asc" } }),
+    prisma.damageReport.findMany({ where: { bookingId: id }, orderBy: { createdAt: "desc" } }),
   ]);
 
   return (
@@ -73,8 +59,9 @@ export default async function BookingDetailPage({
             </Link>
             <p className="text-sm text-gray-500 mt-0.5">📍 {bike.location}</p>
             <p className="text-sm text-gray-500 mt-1">
-              {booking.start_date} to {booking.end_date} &middot;{" "}
-              {formatCents(booking.total_price_cents)}
+              {booking.startDate.toISOString().slice(0, 10)} to{" "}
+              {booking.endDate.toISOString().slice(0, 10)} &middot;{" "}
+              {formatCents(booking.totalPriceCents)}
             </p>
             <p className="text-xs text-gray-400 mt-1">
               {isRenter ? "You are renting this bike" : "You own this bike"}
@@ -84,27 +71,29 @@ export default async function BookingDetailPage({
             </div>
           </div>
           <div className="flex flex-col items-end gap-2">
-            {isOwner && booking.status === "pending" && (
+            {isOwner && booking.status === BookingStatus.pending && (
               <OwnerBookingActions bookingId={booking.id} />
             )}
-            {isRenter && booking.status === "accepted" && (
+            {isRenter && booking.status === BookingStatus.accepted && (
               <PayButton bookingId={booking.id} />
             )}
-            {isRenter && (booking.status === "pending" || booking.status === "accepted") && (
-              <CancelBookingButton bookingId={booking.id} />
-            )}
+            {isRenter &&
+              (booking.status === BookingStatus.pending ||
+                booking.status === BookingStatus.accepted) && (
+                <CancelBookingButton bookingId={booking.id} />
+              )}
           </div>
         </div>
       </Card>
 
       <Card className="p-5">
         <h2 className="font-medium text-gray-900 mb-4">Messages</h2>
-        <MessageThread bookingId={booking.id} messages={messages ?? []} currentUserId={user.id} />
+        <MessageThread bookingId={booking.id} messages={messages} currentUserId={session.user.id} />
       </Card>
 
       <DamageReportSection
         bookingId={booking.id}
-        reports={damageReports ?? []}
+        reports={damageReports}
         isOwner={isOwner}
         isRenter={isRenter}
       />

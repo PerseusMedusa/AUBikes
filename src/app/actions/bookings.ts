@@ -2,20 +2,17 @@
 
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
+import { BookingStatus } from "@prisma/client";
+import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/db";
 import { stripe } from "@/lib/stripe/server";
 import { daysBetween } from "@/lib/format";
-import type { Bike, BookingStatus } from "@/lib/supabase/types";
 
 export type BookingFormState = { error?: string } | undefined;
 
 export async function requestBooking(_prevState: BookingFormState, formData: FormData) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
+  const session = await auth();
+  if (!session?.user) {
     return { error: "You must be logged in to request a booking." };
   }
 
@@ -31,187 +28,159 @@ export async function requestBooking(_prevState: BookingFormState, formData: For
     return { error: "End date must be after the start date." };
   }
 
-  const { data: bike, error: bikeError } = await supabase
-    .from("bikes")
-    .select("*")
-    .eq("id", bikeId)
-    .single<Bike>();
-
-  if (bikeError || !bike) {
+  const bike = await prisma.bike.findUnique({ where: { id: bikeId } });
+  if (!bike) {
     return { error: "Bike not found." };
   }
 
-  if (bike.owner_id === user.id) {
+  if (bike.ownerId === session.user.id) {
     return { error: "You can't book your own bike." };
   }
 
-  const { data: conflicts } = await supabase
-    .from("bookings")
-    .select("id")
-    .eq("bike_id", bikeId)
-    .in("status", ["accepted", "paid"])
-    .lte("start_date", endDate)
-    .gte("end_date", startDate);
+  const conflicts = await prisma.booking.findMany({
+    where: {
+      bikeId,
+      status: { in: [BookingStatus.accepted, BookingStatus.paid] },
+      startDate: { lte: new Date(endDate) },
+      endDate: { gte: new Date(startDate) },
+    },
+    select: { id: true },
+  });
 
-  if (conflicts && conflicts.length > 0) {
+  if (conflicts.length > 0) {
     return { error: "This bike is already booked for some of those dates." };
   }
 
   const days = daysBetween(startDate, endDate);
-  const totalPriceCents = days * bike.price_per_day_cents;
+  const totalPriceCents = days * bike.pricePerDayCents;
 
-  const { error } = await supabase.from("bookings").insert({
-    bike_id: bikeId,
-    renter_id: user.id,
-    start_date: startDate,
-    end_date: endDate,
-    total_price_cents: totalPriceCents,
+  await prisma.booking.create({
+    data: {
+      bikeId,
+      renterId: session.user.id,
+      startDate: new Date(startDate),
+      endDate: new Date(endDate),
+      totalPriceCents,
+    },
   });
-
-  if (error) {
-    return { error: error.message };
-  }
 
   revalidatePath(`/bikes/${bikeId}`);
   redirect("/dashboard");
 }
 
 export async function respondToBooking(bookingId: string, status: BookingStatus) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
+  const session = await auth();
+  if (!session?.user) {
     throw new Error("Unauthorized");
   }
 
-  const { data: booking, error: bookingError } = await supabase
-    .from("bookings")
-    .select("*, bikes(owner_id)")
-    .eq("id", bookingId)
-    .single();
+  const booking = await prisma.booking.findUnique({
+    where: { id: bookingId },
+    include: { bike: true },
+  });
 
-  if (bookingError || !booking) {
+  if (!booking) {
     throw new Error("Booking not found");
   }
 
-  const bike = booking.bikes as unknown as { owner_id: string };
-  if (bike.owner_id !== user.id) {
+  if (booking.bike.ownerId !== session.user.id) {
     throw new Error("Only the bike owner can respond to this booking");
   }
 
-  const { error } = await supabase
-    .from("bookings")
-    .update({ status })
-    .eq("id", bookingId);
-
-  if (error) {
-    if (error.code === "23P01") {
+  try {
+    await prisma.booking.update({ where: { id: bookingId }, data: { status } });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "";
+    if (message.includes("bookings_no_overlap") || message.includes("exclusion constraint")) {
       throw new Error(
         "Those dates overlap with a booking you've already accepted for this bike.",
       );
     }
-    throw new Error(error.message);
+    throw err;
   }
 
-  if (status === "accepted") {
+  if (status === BookingStatus.accepted) {
     // These pending requests are now impossible to fulfill — decline them
     // automatically rather than leaving the owner to clean them up manually.
-    await supabase
-      .from("bookings")
-      .update({ status: "declined" })
-      .eq("bike_id", booking.bike_id)
-      .eq("status", "pending")
-      .neq("id", bookingId)
-      .lte("start_date", booking.end_date)
-      .gte("end_date", booking.start_date);
+    await prisma.booking.updateMany({
+      where: {
+        bikeId: booking.bikeId,
+        status: BookingStatus.pending,
+        id: { not: bookingId },
+        startDate: { lte: booking.endDate },
+        endDate: { gte: booking.startDate },
+      },
+      data: { status: BookingStatus.declined },
+    });
   }
 
   revalidatePath("/dashboard");
 }
 
 export async function cancelBooking(bookingId: string) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
+  const session = await auth();
+  if (!session?.user) {
     throw new Error("Unauthorized");
   }
 
-  const { data: booking, error: bookingError } = await supabase
-    .from("bookings")
-    .select("renter_id, status")
-    .eq("id", bookingId)
-    .single();
-
-  if (bookingError || !booking) {
+  const booking = await prisma.booking.findUnique({ where: { id: bookingId } });
+  if (!booking) {
     throw new Error("Booking not found");
   }
 
-  if (booking.renter_id !== user.id) {
+  if (booking.renterId !== session.user.id) {
     throw new Error("Only the renter can cancel this booking");
   }
 
-  if (booking.status !== "pending" && booking.status !== "accepted") {
+  if (booking.status !== BookingStatus.pending && booking.status !== BookingStatus.accepted) {
     throw new Error("This booking can no longer be cancelled — contact the owner directly.");
   }
 
-  const { error } = await supabase
-    .from("bookings")
-    .update({ status: "cancelled" })
-    .eq("id", bookingId);
-
-  if (error) {
-    throw new Error(error.message);
-  }
+  await prisma.booking.update({
+    where: { id: bookingId },
+    data: { status: BookingStatus.cancelled },
+  });
 
   revalidatePath("/dashboard");
 }
 
 export async function payForBooking(bookingId: string) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
+  const session = await auth();
+  if (!session?.user) {
     throw new Error("Unauthorized");
   }
 
-  const { data: booking, error: bookingError } = await supabase
-    .from("bookings")
-    .select("*, bikes(*)")
-    .eq("id", bookingId)
-    .single();
+  const booking = await prisma.booking.findUnique({
+    where: { id: bookingId },
+    include: { bike: true },
+  });
 
-  if (bookingError || !booking) {
+  if (!booking) {
     throw new Error("Booking not found");
   }
 
-  if (booking.renter_id !== user.id) {
+  if (booking.renterId !== session.user.id) {
     throw new Error("Only the renter can pay for this booking");
   }
 
-  if (booking.status !== "accepted") {
+  if (booking.status !== BookingStatus.accepted) {
     throw new Error("This booking has not been accepted yet");
   }
 
-  const bike = booking.bikes as unknown as Bike;
   const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
 
-  const session = await stripe.checkout.sessions.create({
+  const checkoutSession = await stripe.checkout.sessions.create({
     mode: "payment",
     line_items: [
       {
         price_data: {
           currency: "usd",
-          unit_amount: booking.total_price_cents,
+          unit_amount: booking.totalPriceCents,
           product_data: {
-            name: `Rental: ${bike.title}`,
-            description: `${booking.start_date} to ${booking.end_date}`,
+            name: `Rental: ${booking.bike.title}`,
+            description: `${booking.startDate.toISOString().slice(0, 10)} to ${booking.endDate
+              .toISOString()
+              .slice(0, 10)}`,
           },
         },
         quantity: 1,
@@ -222,10 +191,10 @@ export async function payForBooking(bookingId: string) {
     metadata: { bookingId },
   });
 
-  await supabase
-    .from("bookings")
-    .update({ stripe_checkout_session_id: session.id })
-    .eq("id", bookingId);
+  await prisma.booking.update({
+    where: { id: bookingId },
+    data: { stripeCheckoutSessionId: checkoutSession.id },
+  });
 
-  return { url: session.url! };
+  return { url: checkoutSession.url! };
 }

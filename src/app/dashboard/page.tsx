@@ -1,45 +1,35 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
+import { BookingStatus } from "@prisma/client";
+import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/db";
 import { formatCents, statusTone } from "@/lib/format";
 import { OwnerBookingActions, PayButton } from "@/components/BookingActions";
 import BikeListingActions from "@/components/BikeListingActions";
 import Card, { Badge } from "@/components/ui/Card";
-import type { Bike, Booking } from "@/lib/supabase/types";
-
-type BookingWithBike = Booking & { bikes: Bike };
 
 export default async function DashboardPage() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const session = await auth();
 
-  if (!user) {
+  if (!session?.user) {
     redirect("/login");
   }
 
-  const [{ data: myBikes }, { data: myBookings }, { data: incomingRequests }] =
-    await Promise.all([
-      supabase
-        .from("bikes")
-        .select("*")
-        .eq("owner_id", user.id)
-        .order("created_at", { ascending: false })
-        .returns<Bike[]>(),
-      supabase
-        .from("bookings")
-        .select("*, bikes(*)")
-        .eq("renter_id", user.id)
-        .order("created_at", { ascending: false })
-        .returns<BookingWithBike[]>(),
-      supabase
-        .from("bookings")
-        .select("*, bikes!inner(*)")
-        .eq("bikes.owner_id", user.id)
-        .order("created_at", { ascending: false })
-        .returns<BookingWithBike[]>(),
-    ]);
+  const userId = session.user.id;
+
+  const [myBikes, myBookings, incomingRequests] = await Promise.all([
+    prisma.bike.findMany({ where: { ownerId: userId }, orderBy: { createdAt: "desc" } }),
+    prisma.booking.findMany({
+      where: { renterId: userId },
+      include: { bike: true },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.booking.findMany({
+      where: { bike: { ownerId: userId } },
+      include: { bike: true },
+      orderBy: { createdAt: "desc" },
+    }),
+  ]);
 
   return (
     <div className="mx-auto max-w-3xl w-full px-4 sm:px-6 py-10 sm:py-12 flex flex-col gap-10 sm:gap-12">
@@ -50,7 +40,7 @@ export default async function DashboardPage() {
             + List a bike
           </Link>
         </div>
-        {!myBikes || myBikes.length === 0 ? (
+        {myBikes.length === 0 ? (
           <Card className="px-5 py-8 text-center text-sm text-gray-500">
             You haven&apos;t listed any bikes yet.
           </Card>
@@ -61,15 +51,15 @@ export default async function DashboardPage() {
                 <div>
                   <span className="font-medium text-gray-900">{bike.title}</span>
                   <span className="text-sm text-gray-500 ml-2">
-                    {formatCents(bike.price_per_day_cents)} / day
+                    {formatCents(bike.pricePerDayCents)} / day
                   </span>
-                  {!bike.is_active && (
+                  {!bike.isActive && (
                     <div className="mt-1">
                       <Badge tone="gray">inactive</Badge>
                     </div>
                   )}
                 </div>
-                <BikeListingActions bikeId={bike.id} isActive={bike.is_active} />
+                <BikeListingActions bikeId={bike.id} isActive={bike.isActive} />
               </Card>
             ))}
           </div>
@@ -80,7 +70,7 @@ export default async function DashboardPage() {
         <h2 className="text-lg font-semibold text-gray-900 mb-4">
           Booking requests on my bikes
         </h2>
-        {!incomingRequests || incomingRequests.length === 0 ? (
+        {incomingRequests.length === 0 ? (
           <Card className="px-5 py-8 text-center text-sm text-gray-500">
             No booking requests yet.
           </Card>
@@ -94,17 +84,18 @@ export default async function DashboardPage() {
                       href={`/bookings/${booking.id}`}
                       className="font-medium text-gray-900 hover:underline"
                     >
-                      {booking.bikes.title}
+                      {booking.bike.title}
                     </Link>
                     <p className="text-sm text-gray-500 mt-0.5">
-                      {booking.start_date} to {booking.end_date} &middot;{" "}
-                      {formatCents(booking.total_price_cents)}
+                      {booking.startDate.toISOString().slice(0, 10)} to{" "}
+                      {booking.endDate.toISOString().slice(0, 10)} &middot;{" "}
+                      {formatCents(booking.totalPriceCents)}
                     </p>
                     <div className="mt-2">
                       <Badge tone={statusTone(booking.status)}>{booking.status}</Badge>
                     </div>
                   </div>
-                  {booking.status === "pending" && (
+                  {booking.status === BookingStatus.pending && (
                     <OwnerBookingActions bookingId={booking.id} />
                   )}
                 </div>
@@ -116,7 +107,7 @@ export default async function DashboardPage() {
 
       <section>
         <h2 className="text-lg font-semibold text-gray-900 mb-4">My bookings</h2>
-        {!myBookings || myBookings.length === 0 ? (
+        {myBookings.length === 0 ? (
           <Card className="px-5 py-8 text-center text-sm text-gray-500">
             You haven&apos;t requested any bikes yet.
           </Card>
@@ -130,17 +121,20 @@ export default async function DashboardPage() {
                       href={`/bookings/${booking.id}`}
                       className="font-medium text-gray-900 hover:underline"
                     >
-                      {booking.bikes.title}
+                      {booking.bike.title}
                     </Link>
                     <p className="text-sm text-gray-500 mt-0.5">
-                      {booking.start_date} to {booking.end_date} &middot;{" "}
-                      {formatCents(booking.total_price_cents)}
+                      {booking.startDate.toISOString().slice(0, 10)} to{" "}
+                      {booking.endDate.toISOString().slice(0, 10)} &middot;{" "}
+                      {formatCents(booking.totalPriceCents)}
                     </p>
                     <div className="mt-2">
                       <Badge tone={statusTone(booking.status)}>{booking.status}</Badge>
                     </div>
                   </div>
-                  {booking.status === "accepted" && <PayButton bookingId={booking.id} />}
+                  {booking.status === BookingStatus.accepted && (
+                    <PayButton bookingId={booking.id} />
+                  )}
                 </div>
               </Card>
             ))}

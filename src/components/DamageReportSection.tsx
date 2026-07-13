@@ -8,7 +8,7 @@ import { formatCents } from "@/lib/format";
 import Card, { Badge } from "@/components/ui/Card";
 import { Input, Textarea, FieldError } from "@/components/ui/Field";
 import Button from "@/components/ui/Button";
-import type { DamageReport } from "@/lib/supabase/types";
+import type { DamageReport } from "@prisma/client";
 
 function ReportActions({
   report,
@@ -138,15 +138,15 @@ export default function DamageReportSection({
               <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                 <div>
                   <p className="text-sm text-gray-900">{report.description}</p>
-                  {report.estimated_cost_cents != null && (
+                  {report.estimatedCostCents != null && (
                     <p className="text-sm text-gray-600 mt-1">
-                      Estimated cost: {formatCents(report.estimated_cost_cents)}
+                      Estimated cost: {formatCents(report.estimatedCostCents)}
                     </p>
                   )}
-                  {report.photo_url && (
+                  {report.photoUrl && (
                     // eslint-disable-next-line @next/next/no-img-element
                     <img
-                      src={report.photo_url}
+                      src={report.photoUrl}
                       alt="Reported damage"
                       className="mt-2 h-24 w-24 object-cover rounded-md"
                     />

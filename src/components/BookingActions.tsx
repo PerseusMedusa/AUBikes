@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { respondToBooking, payForBooking, cancelBooking } from "@/app/actions/bookings";
 import Button from "@/components/ui/Button";
 import { FieldError } from "@/components/ui/Field";
-import type { BookingStatus } from "@/lib/supabase/types";
+import type { BookingStatus } from "@prisma/client";
 
 export function OwnerBookingActions({ bookingId }: { bookingId: string }) {
   const [isPending, startTransition] = useTransition();

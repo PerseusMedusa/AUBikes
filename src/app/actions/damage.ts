@@ -1,9 +1,10 @@
 "use server";
 
-import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
-import type { DamageReportStatus } from "@/lib/supabase/types";
+import { DamageReportStatus } from "@prisma/client";
+import { auth } from "@/lib/auth";
+import { prisma } from "@/lib/db";
+import { uploadToR2 } from "@/lib/r2";
 
 export type DamageFormState = { error?: string } | undefined;
 
@@ -12,12 +13,8 @@ export async function fileDamageReport(
   _prevState: DamageFormState,
   formData: FormData,
 ) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
+  const session = await auth();
+  if (!session?.user) {
     return { error: "You must be logged in." };
   }
 
@@ -34,33 +31,38 @@ export async function fileDamageReport(
     return { error: "Estimated cost must be a valid number." };
   }
 
+  const booking = await prisma.booking.findUnique({
+    where: { id: bookingId },
+    include: { bike: true },
+  });
+
+  if (!booking) {
+    return { error: "Booking not found." };
+  }
+
+  if (booking.bike.ownerId !== session.user.id) {
+    return { error: "Only the bike owner can file a damage report." };
+  }
+
   let photoUrl: string | null = null;
 
   if (photo && photo.size > 0) {
-    const ext = photo.name.split(".").pop();
-    const path = `${user.id}/${randomUUID()}.${ext}`;
-    const { error: uploadError } = await supabase.storage
-      .from("bike-photos")
-      .upload(path, photo);
-
-    if (uploadError) {
-      return { error: `Photo upload failed: ${uploadError.message}` };
+    try {
+      photoUrl = await uploadToR2(photo, session.user.id);
+    } catch (err) {
+      return { error: `Photo upload failed: ${(err as Error).message}` };
     }
-
-    photoUrl = supabase.storage.from("bike-photos").getPublicUrl(path).data.publicUrl;
   }
 
-  const { error } = await supabase.from("damage_reports").insert({
-    booking_id: bookingId,
-    reported_by: user.id,
-    description,
-    estimated_cost_cents: estimatedCost != null ? Math.round(estimatedCost * 100) : null,
-    photo_url: photoUrl,
+  await prisma.damageReport.create({
+    data: {
+      bookingId,
+      reportedById: session.user.id,
+      description,
+      estimatedCostCents: estimatedCost != null ? Math.round(estimatedCost * 100) : null,
+      photoUrl,
+    },
   });
-
-  if (error) {
-    return { error: error.message };
-  }
 
   revalidatePath(`/bookings/${bookingId}`);
 }
@@ -70,23 +72,28 @@ export async function setDamageReportStatus(
   bookingId: string,
   status: DamageReportStatus,
 ) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
-
-  if (!user) {
+  const session = await auth();
+  if (!session?.user) {
     throw new Error("Unauthorized");
   }
 
-  const { error } = await supabase
-    .from("damage_reports")
-    .update({ status })
-    .eq("id", reportId);
+  const report = await prisma.damageReport.findUnique({
+    where: { id: reportId },
+    include: { booking: { include: { bike: true } } },
+  });
 
-  if (error) {
-    throw new Error(error.message);
+  if (!report) {
+    throw new Error("Report not found");
   }
+
+  if (
+    report.booking.renterId !== session.user.id &&
+    report.booking.bike.ownerId !== session.user.id
+  ) {
+    throw new Error("You're not part of this booking.");
+  }
+
+  await prisma.damageReport.update({ where: { id: reportId }, data: { status } });
 
   revalidatePath(`/bookings/${bookingId}`);
 }

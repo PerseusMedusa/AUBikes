@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import Stripe from "stripe";
 import { stripe } from "@/lib/stripe/server";
-import { createServiceClient } from "@/lib/supabase/service";
+import { prisma } from "@/lib/db";
 
 export async function POST(request: NextRequest) {
   const body = await request.text();
@@ -26,8 +26,7 @@ export async function POST(request: NextRequest) {
     const bookingId = session.metadata?.bookingId;
 
     if (bookingId) {
-      const supabase = createServiceClient();
-      await supabase.from("bookings").update({ status: "paid" }).eq("id", bookingId);
+      await prisma.booking.update({ where: { id: bookingId }, data: { status: "paid" } });
     }
   }
 
