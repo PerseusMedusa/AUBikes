@@ -15,8 +15,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Campus Bikes",
-  description: "Rent and list bikes with other students on campus.",
+  title: "AUBikes",
+  description: "Rent, list, and buy bikes with other students on campus.",
 };
 
 export default function RootLayout({

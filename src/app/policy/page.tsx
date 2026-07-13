@@ -7,7 +7,7 @@ export default function PolicyPage() {
       <div>
         <h1 className="text-2xl font-semibold text-gray-900">Condition &amp; damage policy</h1>
         <p className="text-gray-600 mt-2">
-          Campus Bikes doesn&apos;t charge for damage automatically — renters and owners settle
+          AUBikes doesn&apos;t charge for damage automatically — renters and owners settle
           up directly. This page exists so both sides have a fair, shared reference instead of
           guessing.
         </p>

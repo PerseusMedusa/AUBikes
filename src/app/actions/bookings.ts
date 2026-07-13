@@ -29,7 +29,7 @@ export async function requestBooking(_prevState: BookingFormState, formData: For
   }
 
   const bike = await prisma.bike.findUnique({ where: { id: bikeId } });
-  if (!bike) {
+  if (!bike || bike.listingType !== "RENT" || bike.pricePerDayCents == null) {
     return { error: "Bike not found." };
   }
 
@@ -188,7 +188,7 @@ export async function payForBooking(bookingId: string) {
     ],
     success_url: `${siteUrl}/dashboard?paid=1`,
     cancel_url: `${siteUrl}/dashboard`,
-    metadata: { bookingId },
+    metadata: { type: "booking", bookingId },
   });
 
   await prisma.booking.update({

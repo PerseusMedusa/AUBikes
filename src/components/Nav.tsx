@@ -13,11 +13,14 @@ export default async function Nav() {
       <div className="mx-auto max-w-5xl px-4 py-3.5 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
         <Link href="/" className="flex items-center gap-1.5 font-semibold text-gray-900">
           <span className="text-lg">🚲</span>
-          Campus Bikes
+          AUBikes
         </Link>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
           <Link href="/bikes" className={linkClasses}>
-            Browse
+            Rent
+          </Link>
+          <Link href="/marketplace" className={linkClasses}>
+            Buy
           </Link>
           {user ? (
             <>

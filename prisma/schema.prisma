@@ -21,6 +21,7 @@ model User {
   sessions       Session[]
   bikes          Bike[]
   bookings       Booking[]      @relation("RenterBookings")
+  purchases      Purchase[]     @relation("BuyerPurchases")
   messages       Message[]
   damageReports  DamageReport[]
 }
@@ -61,22 +62,32 @@ model VerificationToken {
   @@unique([identifier, token])
 }
 
+enum ListingType {
+  RENT
+  SALE
+}
+
 model Bike {
-  id               String   @id @default(uuid())
+  id               String      @id @default(uuid())
   ownerId          String
   title            String
   description      String?
   photoUrl         String?
-  pricePerDayCents Int
+  listingType      ListingType @default(RENT)
+  pricePerDayCents Int?
+  salePriceCents   Int?
   location         String
-  isActive         Boolean  @default(true)
-  createdAt        DateTime @default(now())
+  isActive         Boolean     @default(true)
+  soldAt           DateTime?
+  createdAt        DateTime    @default(now())
 
-  owner    User      @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  bookings Booking[]
+  owner     User       @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  bookings  Booking[]
+  purchases Purchase[]
 
   @@index([ownerId])
   @@index([isActive])
+  @@index([listingType])
 }
 
 enum BookingStatus {
@@ -119,6 +130,37 @@ model Message {
   sender  User    @relation(fields: [senderId], references: [id], onDelete: Cascade)
 
   @@index([bookingId])
+}
+
+enum PurchaseStatus {
+  requested
+  accepted
+  declined
+  paid
+  completed
+  cancelled
+}
+
+enum PaymentMethod {
+  online
+  in_person
+}
+
+model Purchase {
+  id                      String         @id @default(uuid())
+  bikeId                  String
+  buyerId                 String
+  status                  PurchaseStatus @default(requested)
+  paymentMethod           PaymentMethod
+  priceCents              Int
+  stripeCheckoutSessionId String?
+  createdAt               DateTime       @default(now())
+
+  bike  Bike @relation(fields: [bikeId], references: [id], onDelete: Cascade)
+  buyer User @relation("BuyerPurchases", fields: [buyerId], references: [id], onDelete: Cascade)
+
+  @@index([bikeId])
+  @@index([buyerId])
 }
 
 enum DamageReportStatus {

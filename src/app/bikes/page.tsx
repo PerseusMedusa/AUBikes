@@ -1,20 +1,23 @@
 import Link from "next/link";
 import { prisma } from "@/lib/db";
-import { formatCents } from "@/lib/format";
+import BikeCard from "@/components/BikeCard";
 import Card from "@/components/ui/Card";
 
 export default async function BrowseBikesPage() {
   const bikes = await prisma.bike.findMany({
-    where: { isActive: true },
+    where: { isActive: true, listingType: "RENT" },
     orderBy: { createdAt: "desc" },
   });
 
   return (
     <div className="mx-auto max-w-5xl w-full px-4 sm:px-6 py-10 sm:py-12">
       <div className="mb-6 sm:mb-8">
-        <h1 className="text-2xl font-semibold text-gray-900">Available bikes</h1>
+        <h1 className="text-2xl font-semibold text-gray-900">Bikes for rent</h1>
         <p className="text-sm text-gray-500 mt-1">
-          {bikes.length} bike{bikes.length === 1 ? "" : "s"} listed by students
+          {bikes.length} bike{bikes.length === 1 ? "" : "s"} listed by students &middot;{" "}
+          <Link href="/marketplace" className="text-teal-700 hover:underline">
+            looking to buy instead?
+          </Link>
         </p>
       </div>
       {bikes.length === 0 ? (
@@ -29,30 +32,7 @@ export default async function BrowseBikesPage() {
       ) : (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
           {bikes.map((bike) => (
-            <Link key={bike.id} href={`/bikes/${bike.id}`}>
-              <Card className="overflow-hidden h-full hover:shadow-md hover:border-gray-300 transition-all">
-                <div className="aspect-video bg-gray-100 flex items-center justify-center text-gray-400 text-sm">
-                  {bike.photoUrl ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      src={bike.photoUrl}
-                      alt={bike.title}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    "No photo"
-                  )}
-                </div>
-                <div className="p-4">
-                  <h2 className="font-medium text-gray-900">{bike.title}</h2>
-                  <p className="text-sm text-gray-500 mt-0.5">📍 {bike.location}</p>
-                  <p className="text-sm font-semibold text-teal-700 mt-2">
-                    {formatCents(bike.pricePerDayCents)}{" "}
-                    <span className="font-normal text-gray-500">/ day</span>
-                  </p>
-                </div>
-              </Card>
-            </Link>
+            <BikeCard key={bike.id} bike={bike} />
           ))}
         </div>
       )}
